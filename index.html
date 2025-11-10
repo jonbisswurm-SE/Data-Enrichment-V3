@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Enrichment Dashboard Tool</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body { font-family: sans-serif; margin: 0; background: #f4f6fa; }
+        .container { max-width: 1200px; margin: auto; padding: 20px; }
+        h1 { color: #30346d; }
+        table { border-collapse: collapse; width: 100%; background: #fff; }
+        th, td { padding: 8px 12px; border-bottom: 1px solid #e0e0e0; }
+        th { background: #f4f6fa; color: #5f6377; font-weight: 700; }
+        tr:hover { background: #f0f8ff; }
+        .badge { display:inline-block; border-radius:3px; padding:2px 7px; font-size: 12px; color:#fff; margin-right: 5px; }
+        .original { background:#74b816; }
+        .manual { background:#408ee8; }
+        .needs-enrich { background:#fa8604; }
+        .missing { background:#e55457; }
+        .actions { margin-top: 24px; }
+        input, select { padding:7px; margin-right:10px; }
+        input[type="text"], input[type="email"] { width:160px; }
+        .enrich-form { background: #fff; padding: 20px; border-radius: 8px; margin-top: 32px; box-shadow: 0 2px 8px #0001; }
+        .enrich-row { margin-bottom:12px; }
+        label { font-weight:600; margin-right:12px; width:120px; display:inline-block; }
+        .btn { background: #30346d; color: #fff; border: none; padding:8px 20px; border-radius: 4px; cursor:pointer; margin-right: 8px; transition: 0.2s; font-size: 15px; }
+        .btn:hover { background: #384091; }
+        .section { margin-top:32px; }
+        .field-src { font-size:11px; font-style: italic; color: #777; }
+        .success { color: #33AC54; font-weight: 600; }
+        .stats { margin:12px 0 28px 0; font-size:16px; }
+        .flex { display: flex; gap: 24px; flex-wrap: wrap; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Contact Enrichment Dashboard</h1>
+    <div class="stats">
+        <span id="stat-contacts"></span> |
+        <span id="stat-completeness"></span>
+    </div>
+    <div class="actions">
+        <input id="search" type="text" placeholder="Search email/company/country…" onkeyup="renderTable()">
+        <button class="btn" onclick="showForm()">Add/Enrich Contact</button>
+        <button class="btn" onclick="exportCSV()">Export CSV</button>
+    </div>
+    <div class="section">
+        <table id="contact-table"></table>
+    </div>
+    
+    <div class="enrich-form" id="entry-form" style="display:none;">
+        <h2 id="form-title">Add or Enrich New Contact</h2>
+        <form onsubmit="addContact(); return false;">
+            <div class="flex">
+                <div class="enrich-row"><label>Email</label><input id="i-email" type="email"></div>
+                <div class="enrich-row"><label>First Name</label><input id="i-fname" type="text"></div>
+                <div class="enrich-row"><label>Last Name</label><input id="i-lname" type="text"></div>
+                <div class="enrich-row"><label>Company</label><input id="i-com" type="text"></div>
+                <div class="enrich-row"><label>Job Title</label><input id="i-title" type="text"></div>
+                <div class="enrich-row"><label>City</label><input id="i-city" type="text"></div>
+                <div class="enrich-row"><label>Country</label><input id="i-country" type="text"></div>
+                <div class="enrich-row"><label>Phone</label><input id="i-phone" type="text"></div>
+                <div class="enrich-row"><label>Segment</label><input id="i-seg" type="text"></div>
+            </div>
+            <div style="margin-top:18px"><button class="btn" type="submit">Save & Enrich</button> <button class="btn" onclick="hideForm(); return false;">Cancel</button></div>
+            <div style="margin-top:12px;font-size:13px;" id="enrich-summary"></div>
+        </form>
+    </div>
+</div>
+<script>
+let db = [];
+let ORIG_FIELDS = ["DateCreated", "Email", "EmailStatus", "OptInType", "LastMailedDate", "LastOpenedDate", "ADDRESS_1", "ADDRESS_2", "CITY", "COMPANY_NAME", "COUNTRY", "FIRSTNAME", "LANGUAGE", "LASTNAME", "MOBILEPHONE", "PHONENUMBER", "POSITION", "POSTCODE", "ROLE_TYPE", "SEGMENT", "STATE_PROVINCE", "SUB_SEGMENT"];
+let FIELD_MAP = { email:'Email', "fname":'FIRSTNAME', "lname":'LASTNAME', "com":'COMPANY_NAME', "title":'POSITION', "city":'CITY', "country":'COUNTRY', "phone":'PHONENUMBER', "seg":'SEGMENT' };
+
+fetch('db_sample.json').then(r => r.json()).then(json => { db = json.map(row => { let o={}; ORIG_FIELDS.forEach(f => o[f] = String(row[f]||'')); return o; }); renderTable(); updateStats(); });
+
+function statCompleteness() {
+  let filled = db.filter(r => r.Email && r.CITY && r.COUNTRY).length;
+  let pct = Math.round(100*filled/db.length);
+  return `${pct}% have Email, City & Country`;
+}
+function updateStats() {
+  document.getElementById('stat-contacts').textContent = db.length+" records";
+  document.getElementById('stat-completeness').textContent = statCompleteness();
+}
+function renderTable() {
+  let q = document.getElementById('search').value.toLowerCase();
+  let t = `<tr>`+ORIG_FIELDS.map(f=>`<th>${f}</th>`).join('')+`</tr>`;
+  let shown = 0;
+  db.forEach(r => {
+    let s = ORIG_FIELDS.map(f=>r[f].toLowerCase()).join(' ');
+    if(q && s.indexOf(q)===-1) return;
+    t += `<tr>`+ORIG_FIELDS.map(f=>{
+      if(f==='COUNTRY' && !r[f]) return `<td><span class='badge needs-enrich'>needs enrich</span></td>`;
+      if(!r[f]) return `<td><span class='badge missing'>missing</span></td>`;
+      if(r._manual && r._manual.includes(f)) return `<td><span class='badge manual'>manual</span> ${r[f]}</td>`;
+      return `<td><span class='badge original'>original</span> ${r[f]}</td>`;
+    }).join('')+`</tr>`;
+    shown++;
+  });
+  if(shown===0) t += `<tr><td colspan='${ORIG_FIELDS.length}' style='text-align:center;'>No records found</td></tr>`;
+  document.getElementById('contact-table').innerHTML = t;
+}
+function showForm() { document.getElementById('entry-form').style.display='block'; document.getElementById('enrich-summary').innerHTML=''; }
+function hideForm() { document.getElementById('entry-form').style.display='none'; document.getElementById('enrich-summary').innerHTML=''; }
+function addContact() {
+  let o = {};
+  let missing = [];
+  for(let key in FIELD_MAP) { let v = document.getElementById('i-'+key).value.trim(); o[FIELD_MAP[key]] = v; if (!v) missing.push(FIELD_MAP[key]); }
+  ORIG_FIELDS.forEach(f=>{ if(!(f in o)) o[f]=''; });
+  let badges = ORIG_FIELDS.map(f => (!o[f] ? `<span class='badge needs-enrich'>${f}</span>` : `<span class='badge manual'>${f}</span>`)).join(' ');
+  if(missing.length===ORIG_FIELDS.length) { document.getElementById('enrich-summary').innerHTML = "<span class='missing'>No fields entered!</span>"; return false; }
+  o._manual = ORIG_FIELDS.filter(f => o[f]);
+  db.unshift(o);
+  hideForm();
+  renderTable();
+  updateStats();
+}
+function exportCSV() {
+  let rows = [ORIG_FIELDS.join(',')];
+  db.forEach(r => { rows.push(ORIG_FIELDS.map(f=>`"${String(r[f]||'').replace(/"/g,'""')}"`).join(',')); });
+  let csv = rows.join('\n');
+  let blob = new Blob([csv], {type:'text/csv'});
+  let a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'contacts_enriched.csv';
+  a.click();
+}
+</script>
+</body>
+</html>
